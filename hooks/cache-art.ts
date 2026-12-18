@@ -20,6 +20,13 @@ export const YELLOW = '#f5a623'
 export const HUE: Record<Mode, string> = { warm: '#cc6363', cold: '#6aaabd' }
 /** Text on a filled chip. */
 export const INK = '#1c1a16'
+
+/**
+ * The cache's hues for the band's text rows outside the terminal, where the band
+ * has no fill of its own and sits on the app's light or dark surface: mid tones
+ * that read on both.
+ */
+export const BAND_HUE: Record<Mode, string> = { warm: '#c25555', cold: '#4b97ad' }
 export const WORD: Record<Mode, string> = { warm: 'WARM', cold: 'COLD' }
 
 /** The prompt cache lives an hour after the last request that read or wrote it. */
@@ -92,9 +99,12 @@ export const mineModel = (v: CacheView): Model | undefined => MODELS.find(m => m
 // ---------- SVG helpers ----------
 export const svgDoc = (w: number, h: number, body: string, font: boolean): string =>
   `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">` +
+  '<style>' +
+  paletteCss +
   (font
-    ? `<style>@font-face{font-family:RS;font-weight:100 900;src:url(data:font/woff2;base64,${SANS}) format('woff2')} text{font-family:RS,system-ui,'Segoe UI',sans-serif}</style>`
+    ? `@font-face{font-family:RS;font-weight:100 900;src:url(data:font/woff2;base64,${SANS}) format('woff2')} text{font-family:RS,system-ui,'Segoe UI',sans-serif}`
     : '') +
+  '</style>' +
   body +
   '</svg>'
 
@@ -110,21 +120,21 @@ const CHIP: Record<string, { w: number; h: number }> = {
   'YOU@10': { w: 36, h: 17 },
 }
 
-export const chipShapes = (x: number, y: number, word: string, fill: string, size: number, ls: number): { w: number; h: number; svg: string } => {
+export const chipShapes = (x: number, y: number, word: string, fill: Role, size: number, ls: number): { w: number; h: number; svg: string } => {
   const { w, h } = CHIP[`${word}@${size}`] ?? { w: Math.round(word.length * size * 0.8 + size * 1.24), h: Math.round(size * 1.65) }
   return {
     w,
     h,
     svg:
-      `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${Math.round(h * 0.32)}" fill="${fill}"/>` +
+      `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${Math.round(h * 0.32)}"${paint(fill)}/>` +
       `<text x="${x + w / 2}" y="${y + h / 2 + size * 0.36}" font-size="${size}" font-weight="700" letter-spacing="${ls}"` +
-      ` text-anchor="middle" fill="${INK}">${word}</text>`,
+      ` text-anchor="middle"${paint(C('ink'))}>${word}</text>`,
   }
 }
 
 /** The WARM or COLD chip beside Robo in the band's row. */
 export const chipSvg = (mode: Mode): { source: string; w: number; h: number } => {
-  const c = chipShapes(0, 0, WORD[mode], HUE[mode], 13, 1)
+  const c = chipShapes(0, 0, WORD[mode], C(mode), 13, 1)
   return { source: svgDoc(c.w, c.h, c.svg, true), w: c.w, h: c.h }
 }
 
@@ -137,16 +147,44 @@ const mix = (a: string, b: string, t: number): string =>
     .map(i => Math.round(parseInt(a.substr(i, 2), 16) * (1 - t) + parseInt(b.substr(i, 2), 16) * t).toString(16).padStart(2, '0'))
     .join('')
 
+// ---------- Light and dark ----------
+// The drawings name their colours by role, as CSS classes, and svgDoc defines the
+// classes for both modes behind prefers-color-scheme. The desktop app hands its drawings the
+// mode it shows, the person's own setting or the system's, so the card follows a
+// switch with no hook involved. The dark set is the band's original look.
+export type Role = 'text' | 'muted' | 'empty' | 'line' | 'warm' | 'cold' | 'ink' | 'ice' | 'gleam' | 'spark' | 'shadow' | 'win7' | 'win5'
+export const PALETTE: Record<'light' | 'dark', Record<Role, string>> = {
+  dark: {
+    text: TEXT, muted: MUTED, empty: EMPTY, line: LINE, warm: HUE.warm, cold: HUE.cold, ink: INK,
+    ice: mix(HUE.cold, '#ffffff', 0.5), gleam: '#ffffff', spark: '#ffffff', shadow: '#000000',
+    win7: ORANGE, win5: YELLOW,
+  },
+  light: {
+    text: '#2b2820', muted: '#6f6957', empty: '#d9d3c4', line: '#e4dfd3', warm: '#b94a4a', cold: '#3d879e', ink: '#ffffff',
+    ice: '#6ba5b8', gleam: '#ffffff', spark: '#3d879e', shadow: '#000000',
+    win7: ORANGE, win5: '#8f5e16',
+  },
+}
+/** A colour role, as the drawings name it. */
+export const C = (r: Role): Role => r
+// Plain classes with literal colours: no style attributes and no var(), which the
+// desktop app's image path did not paint.
+const rules = (m: Record<Role, string>): string => (Object.keys(m) as Role[]).map(r => `.f-${r}{fill:${m[r]}}.s-${r}{stroke:${m[r]}}`).join('')
+/** Light by default, dark where the surface says so. */
+export const paletteCss = `.fn{fill:none}${rules(PALETTE.light)}@media (prefers-color-scheme: dark){${rules(PALETTE.dark)}}`
+/** A fill (or none) and an optional stroke, as classes. */
+const paint = (fill: Role | 'none', stroke?: Role): string => ` class="${fill === 'none' ? 'fn' : `f-${fill}`}${stroke ? ` s-${stroke}` : ''}"`
+
 // One path, not a rect per pixel: separate rects at fractional sizes leave faint
 // seams between them, while one path fills the shared edges solid.
-const pixels = (u: number, fill: string): string => {
+const pixels = (u: number, fill: Role): string => {
   let d = ''
   ROBO_PIX.forEach((row, y) =>
     [...row].forEach((ch, x) => {
       if (ch === 'X') d += `M${x * u} ${y * u}h${u}v${u}h${-u}z`
     }),
   )
-  return `<path d="${d}" fill="${fill}"/>`
+  return `<path d="${d}"${paint(fill)}/>`
 }
 
 /** Robo in a box `size` pixels square, top-left at x, y. SMIL only, so the Svg needs isInteractive. */
@@ -154,25 +192,25 @@ export const roboShapes = (x: number, y: number, size: number, mode: Mode): stri
   const ease = 'calcMode="spline" keyTimes="0;0.5;1" keySplines=".45 0 .55 1;.45 0 .55 1"'
   if (mode === 'warm') {
     // Robo takes the WARM chip's red, so the two read as one badge.
-    const ROBO = HUE.warm
+    const ROBO = C('warm')
     const u = size / 10
     const ox = x + u
     const oy = y + 1.6 * u
     return (
       `<g transform="translate(${ox} ${oy})" shape-rendering="crispEdges">` +
-      `<ellipse cx="${4 * u}" cy="${7.75 * u}" rx="${3 * u}" ry="${0.42 * u}" fill="#000" opacity=".4" shape-rendering="auto">` +
+      `<ellipse cx="${4 * u}" cy="${7.75 * u}" rx="${3 * u}" ry="${0.42 * u}" ${paint(C('shadow'))} opacity=".4" shape-rendering="auto">` +
       `<animate attributeName="rx" values="${3 * u};${2.3 * u};${3 * u}" dur="1.2s" repeatCount="indefinite" ${ease}/></ellipse>` +
       `<g><animateTransform attributeName="transform" type="translate" values="0 0;0 ${-1.1 * u};0 0" dur="1.2s" repeatCount="indefinite" ${ease}/>` +
       pixels(u, ROBO) +
       // A blink every few seconds: the eye holes fill for a moment.
-      `<g opacity="0"><rect x="${u}" y="${3 * u}" width="${u}" height="${u}" fill="${ROBO}"/><rect x="${6 * u}" y="${3 * u}" width="${u}" height="${u}" fill="${ROBO}"/>` +
+      `<g opacity="0"><rect x="${u}" y="${3 * u}" width="${u}" height="${u}"${paint(ROBO)}/><rect x="${6 * u}" y="${3 * u}" width="${u}" height="${u}"${paint(ROBO)}/>` +
       `<animate attributeName="opacity" values="0;0;1;1;0" keyTimes="0;0.9;0.91;0.95;1" dur="3.4s" repeatCount="indefinite"/></g>` +
       `</g></g>`
     )
   }
   // Cold: still, pale, inside a rounded ice block with icicles and one twinkle.
   const u = size / 12.2
-  const ice = mix(HUE.cold, '#ffffff', 0.5)
+  const ice = C('ice')
   const ox = x + 1.6 * u
   const oy = y + 1.6 * u
   const bx = -1.2 * u
@@ -181,19 +219,19 @@ export const roboShapes = (x: number, y: number, size: number, mode: Mode): stri
   const bh = 9.4 * u
   let s = `<g transform="translate(${ox} ${oy})">`
   s += pixels(u, ice)
-  s += `<rect x="${2 * u}" y="0" width="${u}" height="${u * 0.45}" fill="#fff" opacity=".9"/><rect x="${5 * u}" y="0" width="${u}" height="${u * 0.45}" fill="#fff" opacity=".9"/>`
-  s += `<rect x="${bx}" y="${by}" width="${bw}" height="${bh}" rx="${1.5 * u}" fill="${HUE.cold}" fill-opacity=".28" stroke="${ice}" stroke-width="${0.38 * u}"/>`
-  s += `<path d="M${bx + 0.9 * u} ${by + 2.6 * u}l${1.6 * u} ${-1.6 * u}M${bx + 0.9 * u} ${by + 4.2 * u}l${0.8 * u} ${-0.8 * u}" stroke="#fff" stroke-opacity=".75" stroke-width="${0.32 * u}" stroke-linecap="round"/>`
+  s += `<rect x="${2 * u}" y="0" width="${u}" height="${u * 0.45}" ${paint(C('gleam'))} opacity=".9"/><rect x="${5 * u}" y="0" width="${u}" height="${u * 0.45}" ${paint(C('gleam'))} opacity=".9"/>`
+  s += `<rect x="${bx}" y="${by}" width="${bw}" height="${bh}" rx="${1.5 * u}" ${paint(C('cold'), ice)} fill-opacity=".28" stroke-width="${0.38 * u}"/>`
+  s += `<path d="M${bx + 0.9 * u} ${by + 2.6 * u}l${1.6 * u} ${-1.6 * u}M${bx + 0.9 * u} ${by + 4.2 * u}l${0.8 * u} ${-0.8 * u}" ${paint('none', 'gleam')} stroke-opacity=".75" stroke-width="${0.32 * u}" stroke-linecap="round"/>`
   for (const ix of [1.4, 4.4, 7.2]) {
     const tx = bx + ix * u
     const ty = by + bh
-    s += `<path d="M${tx} ${ty}h${0.9 * u}l${-0.45 * u} ${1.5 * u}z" fill="${ice}"/>`
+    s += `<path d="M${tx} ${ty}h${0.9 * u}l${-0.45 * u} ${1.5 * u}z"${paint(ice)}/>`
   }
   const sx = bx + bw - 0.2 * u
   const sy = by + 0.2 * u
   const r = 1.1 * u
   s +=
-    `<path d="M${sx} ${sy - r}L${sx + 0.25 * r} ${sy - 0.25 * r}L${sx + r} ${sy}L${sx + 0.25 * r} ${sy + 0.25 * r}L${sx} ${sy + r}L${sx - 0.25 * r} ${sy + 0.25 * r}L${sx - r} ${sy}L${sx - 0.25 * r} ${sy - 0.25 * r}z" fill="#fff">` +
+    `<path d="M${sx} ${sy - r}L${sx + 0.25 * r} ${sy - 0.25 * r}L${sx + r} ${sy}L${sx + 0.25 * r} ${sy + 0.25 * r}L${sx} ${sy + r}L${sx - 0.25 * r} ${sy + 0.25 * r}L${sx - r} ${sy}L${sx - 0.25 * r} ${sy - 0.25 * r}z"${paint(C('spark'))}>` +
     `<animate attributeName="opacity" values="0;0;1;0;0" keyTimes="0;0.55;0.7;0.85;1" dur="2.8s" repeatCount="indefinite"/></path>`
   return s + '</g>'
 }
@@ -203,7 +241,7 @@ export const ROBO_SIZE = 26
 export const roboSvg = (mode: Mode): string => svgDoc(ROBO_SIZE, ROBO_SIZE, roboShapes(0, 0, ROBO_SIZE, mode), false)
 
 // ---------- The card, laid out for the band's width ----------
-type TextOpts = { size?: number; w?: number; fill?: string; ls?: number; anchor?: string }
+type TextOpts = { size?: number; w?: number; fill?: Role; ls?: number; anchor?: string }
 
 /** The gap between the row and the card, drawn inside the card. */
 const CARD_TOP = 6
@@ -211,14 +249,18 @@ const CARD_TOP = 6
 export const cardSvg = (v: CacheView, kind: Kind, W: number): { source: string; w: number; h: number; alt: string } => {
   const mode = v.mode
   const cold = mode === 'cold'
-  const HUEM = HUE[mode]
-  const FIRE = HUE.warm
-  const ICE = HUE.cold
+  const HUEM = C(mode)
+  const FIRE = C('warm')
+  const ICE = C('cold')
+  const TEXT = C('text')
+  const MUTED = C('muted')
+  const EMPTY = C('empty')
+  const LINE = C('line')
   const t = (x: number, y: number, str: string, o: TextOpts = {}) =>
-    `<text x="${x}" y="${y}" font-size="${o.size || 11}" font-weight="${o.w || 700}" fill="${o.fill || MUTED}"` +
+    `<text x="${x}" y="${y}" font-size="${o.size || 11}" font-weight="${o.w || 700}"${paint(o.fill || MUTED)}` +
     ` letter-spacing="${o.ls ?? 0}" text-anchor="${o.anchor || 'start'}">${str}</text>`
-  const vline = (x: number, y: number, h: number) => `<rect x="${x}" y="${y}" width="1" height="${h}" fill="${LINE}"/>`
-  const hline = (y: number) => `<rect x="13" y="${y}" width="${W - 26}" height="1" fill="${LINE}"/>`
+  const vline = (x: number, y: number, h: number) => `<rect x="${x}" y="${y}" width="1" height="${h}"${paint(LINE)}/>`
+  const hline = (y: number) => `<rect x="13" y="${y}" width="${W - 26}" height="1"${paint(LINE)}/>`
 
   // How long since the last reply, with Robo and the chip in the header.
   const zoneIdle = (x: number, y: number, w: number, o: { compact?: boolean; header?: boolean } = {}) => {
@@ -236,16 +278,16 @@ export const cardSvg = (v: CacheView, kind: Kind, W: number): { source: string; 
     const x0 = x + 3
     const x1 = x + w - 14
     if (cold) {
-      g += `<line x1="${x0}" y1="${ly}" x2="${x0 + 18}" y2="${ly}" stroke="${FIRE}" stroke-width="5" stroke-linecap="round"/>`
-      for (let cx = x0 + 30; cx <= x1 - 14; cx += 9) g += `<circle cx="${cx}" cy="${ly}" r="2.2" fill="${ICE}"/>`
-      g += `<circle cx="${x1}" cy="${ly}" r="5.5" fill="${ICE}"/>`
+      g += `<line x1="${x0}" y1="${ly}" x2="${x0 + 18}" y2="${ly}" ${paint('none', FIRE)} stroke-width="5" stroke-linecap="round"/>`
+      for (let cx = x0 + 30; cx <= x1 - 14; cx += 9) g += `<circle cx="${cx}" cy="${ly}" r="2.2"${paint(ICE)}/>`
+      g += `<circle cx="${x1}" cy="${ly}" r="5.5"${paint(ICE)}/>`
       g += t(x, y + k.cap, 'warm 1h', { size: 12, w: 600, fill: FIRE })
       g += t(x1 + 5, y + k.cap, 'cold now', { size: 12, w: 600, fill: ICE, anchor: 'end' })
     } else {
       const now = x0 + (x1 - x0) * Math.min(1, v.idleMin / TTL_MIN)
-      g += `<line x1="${x0}" y1="${ly}" x2="${now}" y2="${ly}" stroke="${FIRE}" stroke-width="5" stroke-linecap="round"/>`
-      for (let cx = now + 12; cx <= x1 - 12; cx += 9) g += `<circle cx="${cx}" cy="${ly}" r="2.2" fill="${EMPTY}"/>`
-      g += `<circle cx="${x1}" cy="${ly}" r="4.5" fill="none" stroke="${ICE}" stroke-width="2"/>`
+      g += `<line x1="${x0}" y1="${ly}" x2="${now}" y2="${ly}" ${paint('none', FIRE)} stroke-width="5" stroke-linecap="round"/>`
+      for (let cx = now + 12; cx <= x1 - 12; cx += 9) g += `<circle cx="${cx}" cy="${ly}" r="2.2"${paint(EMPTY)}/>`
+      g += `<circle cx="${x1}" cy="${ly}" r="4.5" ${paint('none', ICE)} stroke-width="2"/>`
       g += t(x, y + k.cap, 'last reply', { size: 12, w: 500 })
       g += t(x1 + 5, y + k.cap, `cold in ${Math.max(0, TTL_MIN - v.idleMin)}m`, { size: 12, w: 600, fill: ICE, anchor: 'end' })
     }
@@ -257,12 +299,12 @@ export const cardSvg = (v: CacheView, kind: Kind, W: number): { source: string; 
     const share = v.window > 0 ? Math.min(1, v.tokens / v.window) : 0
     let g = t(x, y + (o.compact ? 24 : 30), cold ? 'RE-CACHE' : 'IN CACHE', { ls: 1.4 })
     const big = (yy: number, bs: number, ts: number) =>
-      `<text x="${x}" y="${yy}" font-weight="600" fill="${TEXT}"><tspan font-size="${bs}">${tok(v.tokens)}</tspan><tspan font-size="${ts}" font-weight="500" fill="${MUTED}" dx="7">tokens</tspan></text>`
+      `<text x="${x}" y="${yy}" font-weight="600"${paint(TEXT)}><tspan font-size="${bs}">${tok(v.tokens)}</tspan><tspan font-size="${ts}" font-weight="500"${paint(MUTED)} dx="7">tokens</tspan></text>`
     const grid = (gx: number, gy: number, cols: number, step: number) => {
       let d = ''
       const lit = Math.round(share * cols * 2)
       for (let r = 0; r < 2; r++)
-        for (let c = 0; c < cols; c++) d += `<circle cx="${gx + 3 + c * step}" cy="${gy + r * 9}" r="3" fill="${r * cols + c < lit ? HUEM : EMPTY}"/>`
+        for (let c = 0; c < cols; c++) d += `<circle cx="${gx + 3 + c * step}" cy="${gy + r * 9}" r="3"${paint(r * cols + c < lit ? HUEM : EMPTY)}/>`
       return d
     }
     if (o.compact) {
@@ -289,7 +331,7 @@ export const cardSvg = (v: CacheView, kind: Kind, W: number): { source: string; 
       const bx = x + i * colW
       for (let r = 0; r < k.rows; r++)
         for (let c = 0; c < 3; c++)
-          g += `<circle cx="${bx + 3 + c * 8}" cy="${y + k.base - r * k.step}" r="2.8" fill="${r < n ? (mine ? HUEM : MUTED) : EMPTY}"/>`
+          g += `<circle cx="${bx + 3 + c * 8}" cy="${y + k.base - r * k.step}" r="2.8"${paint(r < n ? (mine ? HUEM : MUTED) : EMPTY)}/>`
       if (mine) g += chipShapes(bx + 30, y + k.chip, 'YOU', HUEM, 10, 0.8).svg
       g += t(bx + 30, y + k.price, usd(costOf(m, mode, v.tokens)), { size: 17, w: mine ? 700 : 500, fill: mine ? TEXT : MUTED })
       g += t(bx + 30, y + k.name, m.NAME, { size: 11, w: 700, fill: mine ? HUEM : MUTED, ls: 0.8 })
@@ -324,9 +366,24 @@ export const cardSvg = (v: CacheView, kind: Kind, W: number): { source: string; 
       zoneCost(13, 182, (W - 26) / 4, { compact: true })
   }
   const h = H + CARD_TOP
-  const body = `<rect width="${W}" height="${h}" fill="${BG}"/><g transform="translate(0 ${CARD_TOP})">` + hline(0) + g + '</g>'
+  // No fill of its own: the card sits on the app's surface, light or dark.
+  const body = `<g transform="translate(0 ${CARD_TOP})">` + hline(0) + g + '</g>'
   const alt = cold
     ? `Cache cold. Idle ${v.idle}. Next message re-caches ${tok(v.tokens)} tokens.`
     : `Cache warm. Goes cold in ${Math.max(0, TTL_MIN - v.idleMin)} minutes. ${tok(v.tokens)} tokens cached.`
   return { source: svgDoc(W, h, body, true), w: W, h, alt }
+}
+
+// ---------- A usage window's dot bar, for surfaces that draw ----------
+/** Dots in a drawn bar: fewer than the terminal's, as the row has no cells to spare. */
+export const BAR_CELLS = 6
+/** Fixed pixels, so the row's width doesn't depend on how wide the app's font draws a dot. */
+export const barSvg = (win: 'win7' | 'win5', left: number, cells = BAR_CELLS): { source: string; w: number; h: number } => {
+  const n = Math.max(0, Math.min(cells, Math.round((left / 100) * cells)))
+  const step = 8
+  const w = cells * step
+  const h = 10
+  let d = ''
+  for (let i = 0; i < cells; i++) d += `<circle cx="${i * step + 4}" cy="5" r="3"${paint(i < n ? win : 'empty')}/>`
+  return { source: svgDoc(w, h, d, false), w, h }
 }

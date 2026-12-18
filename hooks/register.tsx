@@ -3,10 +3,10 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { CacheFacts, Fold, Window } from '../types'
 import {
-  BG, EMPTY, HUE, INK, MUTED, ORANGE, ROBO_SIZE, TEXT, TTL_MIN, TTL_MS, WORD, YELLOW,
-  bandPx, cardSvg, chipSvg, costOf, familyOf, fmtIdle, kindOf, mineModel, roboSvg, usd,
+  BAND_HUE, BG, EMPTY, HUE, INK, MUTED, ORANGE, ROBO_SIZE, TEXT, TTL_MIN, TTL_MS, WORD, YELLOW,
+  bandPx, barSvg, cardSvg, chipSvg, costOf, familyOf, fmtIdle, kindOf, mineModel, roboSvg, usd,
 } from './cache-art'
-import type { CacheView } from './cache-art'
+import type { CacheView, Mode } from './cache-art'
 
 // A band above the prompt in a warm dark look: card surface, cream text,
 // dot-matrix bars. Shows how much of each usage window is LEFT, 7-day first, then
@@ -17,6 +17,10 @@ import type { CacheView } from './cache-art'
 // next message costs to re-cache. Hide / Show folds the card; warm starts folded,
 // cold starts open, and a choice holds until the cache flips. Zero token cost:
 // it reads the engine's own figures and draws.
+//
+// Light and dark: the terminal keeps the warm dark band. Everywhere else the band
+// drops its fill and paints with theme keys, which the app resolves for the mode
+// it shows, and the drawings switch with prefers-color-scheme (see cache-art).
 
 const CELLS = 10
 const LOW_AT = 15
@@ -30,7 +34,13 @@ const fold = atom({ plugin: 'ribbon', key: 'fold' } as const, null as Fold | nul
 
 const NAMES: Record<string, string> = { seven_day: '7D', five_hour: '5H', spend_limit: 'SPEND' }
 const ORDER: Record<string, number> = { seven_day: 0, five_hour: 1 }
-const COLORS: Record<string, string> = { seven_day: ORANGE, five_hour: YELLOW }
+
+/** The band's colours on one surface. */
+type Tone = { bg?: string; text: string; muted: string; empty: string; win: Record<string, string>; hue: Record<Mode, string> }
+const DARK_BAND: Tone = { bg: BG, text: TEXT, muted: MUTED, empty: EMPTY, win: { seven_day: ORANGE, five_hour: YELLOW }, hue: HUE }
+/** No fill: the app's own surface shows through, and each key follows its light or dark mode. */
+const THEMED_BAND: Tone = { text: 'text', muted: 'inactive', empty: 'subtle', win: { seven_day: ORANGE, five_hour: 'warning' }, hue: BAND_HUE }
+export const toneOf = (surface: string): Tone => (surface === 'terminal' ? DARK_BAND : THEMED_BAND)
 
 const clean = (list: readonly Window[]): Window[] =>
   list
@@ -148,14 +158,15 @@ export const register: Register = on => {
     // Svg draws on desktop, mobile and VS Code; the terminal gets the text form.
     // Ask the surface, not the table: the terminal's table still lists Svg.
     const Svg = e.surface !== 'terminal' && 'Svg' in ui ? ui.Svg : null
+    const T = toneOf(e.surface)
     const list = await read($, windows)
     const now = await $.clock.now()
     const view = viewOf(await read($, cache), now)
 
     if (list.length === 0 && !view) {
       return (
-        <Box backgroundColor={BG} paddingX={1}>
-          <Text color={MUTED}>USAGE · waiting for the first reply</Text>
+        <Box backgroundColor={T.bg} paddingX={1}>
+          <Text color={T.muted}>USAGE · waiting for the first reply</Text>
         </Box>
       )
     }
@@ -165,11 +176,20 @@ export const register: Register = on => {
     const isWide = kind === 'wide'
     const cells = kind === 'tight' ? TIGHT_CELLS : CELLS
 
+    // Where the surface draws, a bar is a small fixed-width drawing: a dot glyph in
+    // the app's proportional font is nearly an em wide, and ten of them pushed the
+    // row past the window.
+    const bar = (w: Window, p: { left: number; col: string; d: { on: string; off: string } }) => {
+      if (!Svg) return [<Text key="on" color={p.col}>{p.d.on}</Text>, <Text key="off" color={T.empty}>{p.d.off}</Text>]
+      const b = barSvg(w.kind === 'seven_day' ? 'win7' : 'win5', p.left)
+      return [<Svg key="bar" source={b.source} alt={`${p.left}% left`} width={b.w} height={b.h} isInteractive />]
+    }
+
     const parts = (w: Window) => {
       const left = Math.max(0, Math.round((100 - w.percentUsed) * 10) / 10)
       return {
         left,
-        col: COLORS[w.kind] ?? TEXT,
+        col: T.win[w.kind] ?? T.text,
         name: NAMES[w.kind] ?? w.kind.toUpperCase(),
         d: dots(left, cells),
         reset: fmtReset(w.resetsAt, now),
@@ -181,13 +201,13 @@ export const register: Register = on => {
     const wide = (w: Window, i: number) => {
       const p = parts(w)
       return (
-        <Box key={`w-${i}`} flexDirection="row" flexShrink={0} marginRight={3}>
-          <Text color={MUTED} bold>{p.name} </Text>
-          <Text color={p.col}>{p.d.on}</Text>
-          <Text color={EMPTY}>{p.d.off}</Text>
-          <Text color={p.col} bold> {p.left}% left</Text>
-          {p.left < LOW_AT ? <Text color={TEXT} bold> LOW</Text> : null}
-          {p.reset ? <Text color={MUTED}> · {p.reset}</Text> : null}
+        <Box key={`w-${i}`} flexDirection="row" flexShrink={0} marginRight={3} alignItems="center">
+          <Text color={T.muted} bold>{p.name} </Text>
+          {bar(w, p)}
+          {/* The drawing surfaces drop "left" to keep the one row inside the window. */}
+          <Text color={p.col} bold> {p.left}%{Svg ? '' : ' left'}</Text>
+          {p.left < LOW_AT ? <Text color={T.text} bold> LOW</Text> : null}
+          {p.reset ? <Text color={T.muted}> · {p.reset}</Text> : null}
         </Box>
       )
     }
@@ -196,33 +216,32 @@ export const register: Register = on => {
       const p = parts(w)
       return (
         <Box key={`w-${i}`} flexDirection="column" flexShrink={0} marginRight={3}>
-          <Box flexDirection="row">
-            <Text color={MUTED} bold>{p.name} </Text>
-            <Text color={p.col}>{p.d.on}</Text>
-            <Text color={EMPTY}>{p.d.off}</Text>
+          <Box flexDirection="row" alignItems="center">
+            <Text color={T.muted} bold>{p.name} </Text>
+            {bar(w, p)}
           </Box>
           <Box flexDirection="row">
             <Text color={p.col} bold>{p.left}% left</Text>
-            {p.left < LOW_AT ? <Text color={TEXT} bold> LOW</Text> : null}
+            {p.left < LOW_AT ? <Text color={T.text} bold> LOW</Text> : null}
           </Box>
-          {p.reset ? <Text color={MUTED}>resets {p.reset}</Text> : null}
+          {p.reset ? <Text color={T.muted}>resets {p.reset}</Text> : null}
         </Box>
       )
     }
 
     const label = (
       <Box key="label" flexShrink={0} marginRight={isWide ? 2 : 3}>
-        <Text color={TEXT} bold>USAGE</Text>
+        <Text color={T.text} bold>USAGE</Text>
       </Box>
     )
     const usage = list.length > 0
       ? list.map(isWide ? wide : stacked)
-      : [<Box key="wait" flexShrink={0} marginRight={3}><Text color={MUTED}>waiting for the first reply</Text></Box>]
+      : [<Box key="wait" flexShrink={0} marginRight={3}><Text color={T.muted}>waiting for the first reply</Text></Box>]
 
     // Before the first reply there is no cache to show: today's band, as it was.
     if (!view) {
       return (
-        <Box flexDirection="row" backgroundColor={BG} paddingX={1}>
+        <Box flexDirection="row" backgroundColor={T.bg} paddingX={1}>
           {label}
           {usage}
         </Box>
@@ -231,7 +250,7 @@ export const register: Register = on => {
 
     const mode = view.mode
     const cold = mode === 'cold'
-    const hue = HUE[mode]
+    const hue = T.hue[mode]
     const mine = mineModel(view)
     const stored = await read($, fold)
     // Folding needs the card, and the card is a drawing: the terminal stays folded.
@@ -245,7 +264,7 @@ export const register: Register = on => {
           <Text key="gap"> </Text>,
           (() => {
             const c = chipSvg(mode)
-            return <Svg key="chip" source={c.source} alt={WORD[mode]} width={c.w} height={c.h} />
+            return <Svg key="chip" source={c.source} alt={WORD[mode]} width={c.w} height={c.h} isInteractive />
           })(),
         ]
       : [<Text key="chip" backgroundColor={hue} color={INK} bold>{` ${WORD[mode]} `}</Text>]
@@ -253,8 +272,8 @@ export const register: Register = on => {
     const summary = cold
       ? [
           <Text key="idle" color={hue} bold>{` ${view.idle}`}</Text>,
-          mine ? <Text key="dot" color={MUTED}> · </Text> : null,
-          mine ? <Text key="cost" color={TEXT} bold>{usd(costOf(mine, mode, view.tokens))}</Text> : null,
+          mine ? <Text key="dot" color={T.muted}> · </Text> : null,
+          mine ? <Text key="cost" color={T.text} bold>{usd(costOf(mine, mode, view.tokens))}</Text> : null,
         ]
       : [<Text key="left" color={hue} bold>{` ${Math.max(0, TTL_MIN - view.idleMin)}m left`}</Text>]
 
@@ -293,8 +312,8 @@ export const register: Register = on => {
               <Text color={hue} bold>{cold ? `${view.idle} idle` : `${Math.max(0, TTL_MIN - view.idleMin)}m left`}</Text>
               {mine ? (
                 <Box flexDirection="row">
-                  <Text color={TEXT} bold>{usd(costOf(mine, mode, view.tokens))}</Text>
-                  <Text color={MUTED}> next</Text>
+                  <Text color={T.text} bold>{usd(costOf(mine, mode, view.tokens))}</Text>
+                  <Text color={T.muted}> next</Text>
                 </Box>
               ) : null}
             </Box>
@@ -324,13 +343,13 @@ export const register: Register = on => {
       const c = cardSvg(view, kind, bandPx(columns))
       card = (
         <Box key="card" flexDirection="row">
-          <Svg source={c.source} alt={c.alt} width={c.w} height={c.h} isInteractive={kind !== 'tight'} />
+          <Svg source={c.source} alt={c.alt} width={c.w} height={c.h} isInteractive />
         </Box>
       )
     }
 
     return (
-      <Box flexDirection="column" backgroundColor={BG}>
+      <Box flexDirection="column" backgroundColor={T.bg}>
         {rows}
         {card}
       </Box>

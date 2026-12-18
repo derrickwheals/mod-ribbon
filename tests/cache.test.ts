@@ -7,6 +7,7 @@ const WINDOWS = [
 ]
 const PROPS = {
   hasSurvey: false,
+  isCollapsed: false,
   isWorking: false,
   maxRows: 12,
   bodyColumns: 80,
@@ -27,7 +28,8 @@ test('a warm cache shows Robo, the WARM chip and the minutes left, folded', asyn
 
   const band = await $.ui.mount({ plugin: 'ribbon', surface: 'desktop', component: 'AbovePrompt', props: PROPS })
   // Drawings keep no key in the kit, so they are found by what they say.
-  const alts = (await band.findAll({ type: 'Svg' })).map(s => s.props.alt)
+  // The usage bars are drawings too; their alt says what is left.
+  const alts = (await band.findAll({ type: 'Svg' })).map(s => String(s.props.alt)).filter(a => !a.endsWith('% left'))
   expect(alts).toEqual(['Robo, bobbing', 'WARM'])
   expect(await band.find({ text: ' 42m left' })).toBeDefined()
   expect(await band.find({ key: 'card' })).toBeUndefined()
@@ -115,7 +117,8 @@ test('a cleared session drops the cache until the next reply', async ($, on) => 
   await $.classic.SessionStart({ source: 'clear' })
 
   const band = await $.ui.mount({ plugin: 'ribbon', surface: 'desktop', component: 'AbovePrompt', props: PROPS })
-  expect(await band.findAll({ type: 'Svg' })).toEqual([])
-  expect(await band.find({ text: ' 99% left' })).toBeDefined()
+  const alts = (await band.findAll({ type: 'Svg' })).map(s => String(s.props.alt))
+  expect(alts.every(a => a.endsWith('% left'))).toBe(true)
+  expect(await band.find({ text: ' 99%' })).toBeDefined()
   await band.unmount()
 })

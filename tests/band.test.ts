@@ -7,6 +7,7 @@ const WINDOWS = [
 
 const PROPS = {
   hasSurvey: false,
+  isCollapsed: false,
   isWorking: false,
   maxRows: 4,
   bodyColumns: 100,
@@ -30,8 +31,10 @@ test('the band shows percent left for each window once a reading lands', async (
       component: 'AbovePrompt',
       props: PROPS,
     })
-    expect(await band.find({ text: '42% left' })).toBeDefined()
-    expect(await band.find({ text: '87.5% left' })).toBeDefined()
+    // The terminal says "left"; the drawing surfaces drop it to stay on one row.
+    const tail = surface === 'terminal' ? '% left' : '%'
+    expect(await band.find({ text: `42${tail}` })).toBeDefined()
+    expect(await band.find({ text: `87.5${tail}` })).toBeDefined()
     // 7D (87.5% left) draws before 5H (42% left)
     const all = JSON.stringify(await band.find({ type: 'Box' }))
     expect(all.indexOf('7D')).toBeLessThan(all.indexOf('5H'))
